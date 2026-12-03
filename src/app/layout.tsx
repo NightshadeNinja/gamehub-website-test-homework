@@ -36,7 +36,7 @@ export default function RootLayout({
         <link rel="icon" href="/favicon.ico" sizes="any" />
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
       </head>
-      <body className="min-h-screen flex flex-col bg-background text-foreground">
+      <body className="min-h-screen flex flex-col bg-background text-foreground" suppressHydrationWarning>
         <AuthProvider>
           <Navbar />
           <main className="flex-1 container mx-auto px-4 py-8">
