@@ -4,11 +4,11 @@ import { useCallback, useEffect, useReducer, useRef } from 'react';
 import {
   type Direction,
   type SnakeState,
+  enqueueTurn,
   initSnake,
   isWin,
   step,
   tickMs,
-  turn,
   type Pos,
 } from './logic';
 
@@ -45,30 +45,48 @@ type Action =
   | { type: 'tick'; rng: () => number; now: number }
   | { type: 'turn'; dir: Direction }
   | { type: 'start'; rng: () => number; now: number }
-  | { type: 'pause' }
+  | { type: 'pause'; now: number }
   | { type: 'resume'; now: number }
   | { type: 'reset'; rng: () => number; now: number };
 
-function initGameState(rng: () => number, now: number): { state: SnakeState; status: SnakeStatus; startedAt: number } {
+interface GameState {
+  state: SnakeState;
+  status: SnakeStatus;
+  startedAt: number;
+  /** Elapsed play time accumulated over all completed running segments. */
+  elapsedMs: number;
+}
+
+/** Deterministic seed state — no Math.random during render (hydration). */
+function initGameState(rng: () => number, now: number): GameState {
   return {
     state: initSnake(rng),
     status: 'idle',
     startedAt: now,
+    elapsedMs: 0,
   };
 }
 
-function reducer(
-  current: { state: SnakeState; status: SnakeStatus; startedAt: number },
+/**
+ * Total play time: everything banked on pause plus the current segment.
+ * Timestamps always come in via actions; the reducer never reads the clock.
+ */
+function totalElapsedMs(game: GameState, now: number): number {
+  return game.elapsedMs + Math.max(0, now - game.startedAt);
+}
+
+export function reducer(
+  current: GameState,
   action: Action
-): { state: SnakeState; status: SnakeStatus; startedAt: number } {
+): GameState {
   switch (action.type) {
     case 'start': {
       if (current.status !== 'idle') return current;
-      return { ...current, status: 'running', startedAt: action.now, state: initSnake(action.rng) };
+      return { ...current, status: 'running', startedAt: action.now, elapsedMs: 0, state: initSnake(action.rng) };
     }
     case 'pause': {
       if (current.status !== 'running') return current;
-      return { ...current, status: 'paused' };
+      return { ...current, status: 'paused', elapsedMs: totalElapsedMs(current, action.now) };
     }
     case 'resume': {
       if (current.status !== 'paused') return current;
@@ -79,19 +97,19 @@ function reducer(
     }
     case 'turn': {
       if (current.status !== 'running') return current;
-      const nextDir = turn(current.state.nextDir, action.dir);
-      return { ...current, state: { ...current.state, nextDir } };
+      return { ...current, state: enqueueTurn(current.state, action.dir) };
     }
     case 'tick': {
       if (current.status !== 'running') return current;
-      return { ...current, state: step(current.state, action.rng) };
+      const state = step(current.state, action.rng);
+      return { ...current, state, status: state.over ? 'over' : 'running' };
     }
   }
 }
 
 export function useGameSnake({ onGameOver }: UseGameSnakeOptions = {}) {
-  const [game, dispatch] = useReducer(reducer, null, (_s) => initGameState(Math.random, Date.now()));
-  const { state, status, startedAt } = game;
+  const [game, dispatch] = useReducer(reducer, null, (_s) => initGameState(initialSeedRng, 0));
+  const { state, status, startedAt, elapsedMs } = game;
   const reported = useRef(false);
   const onGameOverRef = useRef(onGameOver);
   const animationRef = useRef<number | null>(null);
@@ -108,7 +126,7 @@ export function useGameSnake({ onGameOver }: UseGameSnakeOptions = {}) {
   }, []);
 
   const pause = useCallback(() => {
-    dispatch({ type: 'pause' });
+    dispatch({ type: 'pause', now: Date.now() });
   }, []);
 
   const resume = useCallback(() => {
@@ -124,6 +142,19 @@ export function useGameSnake({ onGameOver }: UseGameSnakeOptions = {}) {
     dispatch({ type: 'turn', dir });
   }, []);
 
+  // Auto-pause when the tab is hidden mid-game (dt clamp below handles the
+  // rAF gap; this handles long freezes more decisively).
+  useEffect(() => {
+    if (status !== 'running') return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        dispatch({ type: 'pause', now: Date.now() });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [status]);
+
   // Game loop with fixed timestep
   useEffect(() => {
     if (status !== 'running') {
@@ -137,7 +168,9 @@ export function useGameSnake({ onGameOver }: UseGameSnakeOptions = {}) {
     const loop = (now: number) => {
       if (status !== 'running') return;
 
-      const dt = now - lastTimeRef.current;
+      // Clamp dt so a long frame gap (hidden tab, debugger pause) can't
+      // unleash a burst of ticks.
+      const dt = Math.min(now - lastTimeRef.current, 250);
       lastTimeRef.current = now;
       accumulatorRef.current += dt;
 
@@ -168,7 +201,8 @@ export function useGameSnake({ onGameOver }: UseGameSnakeOptions = {}) {
   useEffect(() => {
     if (state.over && !reported.current) {
       reported.current = true;
-      const durationSec = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
+      const elapsed = elapsedMs + Math.max(0, Date.now() - startedAt);
+      const durationSec = Math.max(0, Math.round(elapsed / 1000));
       onGameOverRef.current?.({
         score: state.score,
         apples: state.apples,
@@ -177,7 +211,7 @@ export function useGameSnake({ onGameOver }: UseGameSnakeOptions = {}) {
         won: isWin(state),
       });
     }
-  }, [state.over, startedAt, state]);
+  }, [state.over, startedAt, elapsedMs, state]);
 
   // Keyboard controls
   useEffect(() => {
@@ -236,4 +270,12 @@ export function useGameSnake({ onGameOver }: UseGameSnakeOptions = {}) {
     onTouchStart,
     onTouchEnd,
   };
+}
+
+/**
+ * Deterministic rng for the initial (pre-start) render so server and client
+ * markup match. Replaced by Math.random on 'start'/'reset'.
+ */
+function initialSeedRng(): number {
+  return 0;
 }

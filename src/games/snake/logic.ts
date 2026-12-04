@@ -26,8 +26,8 @@ export interface SnakeState {
   snake: Pos[]; // head first
   food: Pos;
   dir: Direction;
-  /** Queued at the start of the next step; prevents 180° reversal. */
-  nextDir: Direction;
+  /** Pending turns (max 2), applied one per tick; blocks 180° reversals. */
+  dirQueue: Direction[];
   score: number;
   apples: number;
   over: boolean;
@@ -40,6 +40,23 @@ export function opposite(dir: Direction): Direction {
 /** Ignore a turn that would reverse the snake into itself. */
 export function turn(current: Direction, requested: Direction): Direction {
   return OPPOSITE[current] === requested ? current : requested;
+}
+
+const MAX_QUEUE = 2;
+
+/**
+ * Enqueue a requested turn. Pure — returns the state unchanged when the
+ * request is a no-op (reversal relative to the direction the snake will
+ * actually be moving when this turn applies, or a full queue).
+ */
+export function enqueueTurn(state: SnakeState, requested: Direction): SnakeState {
+  // Compare against the last direction the snake will have moved by the time
+  // this turn takes effect: the last queued turn, or the current direction.
+  const reference = state.dirQueue.length > 0 ? state.dirQueue[state.dirQueue.length - 1] : state.dir;
+  if (OPPOSITE[reference] === requested) return state;
+  if (reference === requested) return state;
+  if (state.dirQueue.length >= MAX_QUEUE) return state;
+  return { ...state, dirQueue: [...state.dirQueue, requested] };
 }
 
 export function samePos(a: Pos, b: Pos): boolean {
@@ -73,12 +90,19 @@ export function initSnake(rng: () => number = Math.random): SnakeState {
     snake,
     food: randomFood(snake, rng),
     dir: 'right',
-    nextDir: 'right',
+    dirQueue: [],
     score: 0,
     apples: 0,
     over: false,
   };
 }
+
+/**
+ * Deterministic initial state for the first (server) render — no Math.random,
+ * so server and client markup match. The real game still calls initSnake with
+ * Math.random on 'start'.
+ */
+export const initialSnakeState: SnakeState = initSnake(() => 0);
 
 /**
  * Advance the snake by one tick. Pure — the input state is never mutated.
@@ -87,13 +111,17 @@ export function initSnake(rng: () => number = Math.random): SnakeState {
 export function step(state: SnakeState, rng: () => number = Math.random): SnakeState {
   if (state.over) return state;
 
-  const dir = state.nextDir;
+  // Apply one queued turn per tick. Entries were validated against the
+  // direction the snake will actually be moving, so no reversal is possible.
+  const [nextTurn, ...restQueue] = state.dirQueue;
+  const dir = nextTurn ?? state.dir;
+  const dirQueue = nextTurn ? restQueue : state.dirQueue;
   const delta = DELTAS[dir];
   const head = state.snake[0];
   const nextHead: Pos = { x: head.x + delta.x, y: head.y + delta.y };
 
   if (isWall(nextHead)) {
-    return { ...state, dir, over: true };
+    return { ...state, dir, dirQueue, over: true };
   }
 
   const eating = samePos(nextHead, state.food);
@@ -102,13 +130,13 @@ export function step(state: SnakeState, rng: () => number = Math.random): SnakeS
   const body = eating ? state.snake : state.snake.slice(0, -1);
 
   if (body.some(p => samePos(p, nextHead))) {
-    return { ...state, dir, over: true };
+    return { ...state, dir, dirQueue, over: true };
   }
 
   const snake = [nextHead, ...body];
 
   if (!eating) {
-    return { ...state, snake, dir, over: false };
+    return { ...state, snake, dir, dirQueue, over: false };
   }
 
   const apples = state.apples + 1;
@@ -116,6 +144,7 @@ export function step(state: SnakeState, rng: () => number = Math.random): SnakeS
     ...state,
     snake,
     dir,
+    dirQueue,
     food: randomFood(snake, rng),
     score: state.score + 10,
     apples,

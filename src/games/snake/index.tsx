@@ -69,10 +69,18 @@ function GameSnake({ onScore }: GameProps) {
         </span>
         <div className="flex gap-2">
           <button
-            onClick={status === 'running' ? pause : status === 'paused' ? resume : start}
+            onClick={
+              status === 'running'
+                ? pause
+                : status === 'paused'
+                ? resume
+                : status === 'over'
+                ? reset
+                : start
+            }
             className="rounded-lg bg-green-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-green-700 active:scale-95"
           >
-            {status === 'running' ? '暫停' : status === 'paused' ? '繼續' : '開始'}
+            {status === 'running' ? '暫停' : status === 'paused' ? '繼續' : status === 'over' ? '再玩一次' : '開始'}
           </button>
           <button
             onClick={reset}
