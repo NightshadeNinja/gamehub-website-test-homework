@@ -4,10 +4,20 @@ import { NextResponse, type NextRequest } from 'next/server';
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
 
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+  // Missing env vars (e.g. not configured on the host yet) must not 500 every
+  // page — let the request through unauthenticated instead.
+  if (!supabaseUrl || !supabaseAnonKey) {
+    console.error('Supabase env vars missing: set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY');
+    return supabaseResponse;
+  }
+
+  // Refresh session if expired - required for Server Components.
+  // Never let a Supabase outage (or bad env) crash every page request.
+  try {
+    const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
       cookies: {
         getAll() {
           return request.cookies.getAll();
@@ -22,12 +32,8 @@ export async function updateSession(request: NextRequest) {
           );
         },
       },
-    }
-  );
+    });
 
-  // Refresh session if expired - required for Server Components.
-  // Never let a Supabase outage (or missing env) crash every page request.
-  try {
     await supabase.auth.getUser();
   } catch (err) {
     console.error('Supabase session refresh failed:', err);
