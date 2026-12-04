@@ -30,7 +30,10 @@ export function GameShell({ gameId, user }: GameShellProps) {
     try {
       await submitScore(gameId, result);
     } catch (err) {
-      console.error('Failed to submit score:', err);
+      // Log full error details for debugging - stringify to see all properties
+      console.error('Failed to submit score:', JSON.stringify(err, Object.getOwnPropertyNames(err)));
+      // Also log raw for inspection
+      console.error('Raw error:', err);
       // Could show a toast here
     }
   };

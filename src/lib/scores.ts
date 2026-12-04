@@ -14,6 +14,8 @@ export async function submitScore(gameId: string, result: GameResult) {
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
 
+  console.log('submitScore: user', user?.id, 'gameId', gameId, 'result', result);
+
   if (!user) throw new Error('Not authenticated');
 
   const { error } = await supabase.from('game_sessions').insert({
@@ -24,7 +26,10 @@ export async function submitScore(gameId: string, result: GameResult) {
     metadata: result.metadata,
   });
 
-  if (error) throw error;
+  if (error) {
+    console.error('Supabase insert error:', JSON.stringify(error, Object.getOwnPropertyNames(error)));
+    throw error;
+  }
   return { success: true };
 }
 

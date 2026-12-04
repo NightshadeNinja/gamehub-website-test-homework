@@ -108,7 +108,7 @@ export default function DashboardPage() {
 
       setStats({ totalGames, totalScore, bestRank, favoriteGame });
     } catch (err) {
-      console.error('Failed to fetch dashboard data:', err);
+      console.error('Failed to fetch dashboard data:', JSON.stringify(err, Object.getOwnPropertyNames(err)));
     } finally {
       setLoading(false);
     }
