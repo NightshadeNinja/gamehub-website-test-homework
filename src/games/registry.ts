@@ -4,6 +4,7 @@ import GSnake from './snake';
 import GMemoryMatch from './memory-match';
 import GRacing from './racing';
 import GAimTrainer from './aim-trainer';
+import GSnowballShowdown from './snowball-showdown';
 
 export const GAMES: GameAdapter[] = [
   G2048,
@@ -11,6 +12,7 @@ export const GAMES: GameAdapter[] = [
   GMemoryMatch,
   GRacing,
   GAimTrainer,
+  GSnowballShowdown,
 ];
 
 export const getGame = (id: string) => GAMES.find(g => g.id === id);
